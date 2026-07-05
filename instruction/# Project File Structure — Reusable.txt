@@ -1,0 +1,634 @@
+# Project File Structure — Reusable Template
+
+> Copy this structure to any similar document processing project
+
+---
+
+## 📁 COMPLETE PROJECT STRUCTURE
+
+```
+project_root/
+│
+├── 📁 BACKEND (Django)
+│   │
+│   ├── manage.py
+│   ├── requirements.txt
+│   ├── .env.example
+│   │
+│   ├── 📁 config/                          # Django settings
+│   │   ├── __init__.py
+│   │   ├── settings/
+│   │   │   ├── __init__.py
+│   │   │   ├── base.py                     # Common settings
+│   │   │   ├── development.py
+│   │   │   └── production.py
+│   │   ├── urls.py
+│   │   ├── wsgi.py
+│   │   └── celery.py
+│   │
+│   ├── 📁 apps/
+│   │   │
+│   │   ├── 📁 core/                        # Shared utilities
+│   │   │   ├── __init__.py
+│   │   │   ├── apps.py
+│   │   │   ├── models.py                   # Abstract base models
+│   │   │   ├── utils.py                    # Helpers
+│   │   │   ├── exceptions.py               # Custom exceptions
+│   │   │   ├── constants.py                # App-wide constants
+│   │   │   └── 📁 services/
+│   │   │       ├── __init__.py
+│   │   │       ├── icd10_service.py        # WHO ICD-10 API client
+│   │   │       ├── anomaly_service.py      # AI anomaly detection
+│   │   │       ├── fhir_service.py         # FHIR export
+│   │   │       └── notification_service.py # SMS/Email
+│   │   │
+│   │   ├── 📁 users/                       # Authentication
+│   │   │   ├── __init__.py
+│   │   │   ├── apps.py
+│   │   │   ├── models.py
+│   │   │   │   # - User (custom)
+│   │   │   │   # - AgentProfile
+│   │   │   │   # - DoctorProfile
+│   │   │   │   # - AdminProfile
+│   │   │   ├── managers.py                 # Custom user manager
+│   │   │   ├── serializers.py
+│   │   │   ├── views.py
+│   │   │   ├── urls.py
+│   │   │   ├── permissions.py              # Role-based permissions
+│   │   │   ├── authentication.py           # Custom auth backends
+│   │   │   └── 📁 tests/
+│   │   │       ├── __init__.py
+│   │   │       ├── test_models.py
+│   │   │       ├── test_views.py
+│   │   │       └── test_permissions.py
+│   │   │
+│   │   ├── 📁 documents/                   # Document processing
+│   │   │   ├── __init__.py
+│   │   │   ├── apps.py
+│   │   │   ├── models.py
+│   │   │   │   # - Document
+│   │   │   │   # - DocumentTemplate
+│   │   │   │   # - ExtractedField
+│   │   │   │   # - ProcessingJob
+│   │   │   ├── serializers.py
+│   │   │   ├── views.py
+│   │   │   ├── urls.py
+│   │   │   ├── admin.py
+│   │   │   └── 📁 tasks/
+│   │   │       ├── __init__.py
+│   │   │       └── processing_tasks.py     # Celery tasks
+│   │   │
+│   │   ├── 📁 ocr/                         # OCR Pipeline
+│   │   │   ├── __init__.py
+│   │   │   ├── apps.py
+│   │   │   ├── engine.py                   # Tesseract wrapper
+│   │   │   ├── detector.py                 # Template detection
+│   │   │   ├── preprocessing.py            # Image enhancement
+│   │   │   ├── extractors.py               # Field extraction
+│   │   │   ├── validators.py               # Field validation
+│   │   │   ├── confidence.py               # Confidence scoring
+│   │   │   └── 📁 tests/
+│   │   │       ├── __init__.py
+│   │   │       ├── test_engine.py
+│   │   │       ├── test_detector.py
+│   │   │       └── test_extractors.py
+│   │   │
+│   │   └── 📁 api/                         # API Layer
+│   │       ├── __init__.py
+│   │       ├── routers.py
+│   │       ├── pagination.py
+│   │       ├── throttling.py
+│   │       └── 📁 v1/
+│   │           ├── __init__.py
+│   │           ├── urls.py
+│   │           └── views.py
+│   │
+│   └── 📁 media/                           # Uploaded files
+│       ├── uploads/
+│       ├── exports/
+│       └── synthetic/
+│
+├── 📁 FRONTEND (React + TypeScript)
+│   │
+│   ├── package.json
+│   ├── tsconfig.json
+│   ├── vite.config.ts
+│   ├── tailwind.config.js
+│   ├── .env.example
+│   │
+│   ├── 📁 public/
+│   │   ├── favicon.ico
+│   │   └── 📁 assets/
+│   │
+│   └── 📁 src/
+│       ├── main.tsx
+│       ├── App.tsx
+│       ├── index.css
+│       │
+│       ├── 📁 config/
+│       │   ├── api.ts                      # API base URL config
+│       │   ├── constants.ts
+│       │   └── routes.tsx
+│       │
+│       ├── 📁 types/
+│       │   ├── index.ts
+│       │   ├── user.ts
+│       │   ├── document.ts
+│       │   └── api.ts
+│       │
+│       ├── 📁 hooks/
+│       │   ├── useAuth.ts
+│       │   ├── useApi.ts
+│       │   ├── useDebounce.ts
+│       │   └── useLocalStorage.ts
+│       │
+│       ├── 📁 context/
+│       │   ├── AuthContext.tsx
+│       │   └── ThemeContext.tsx
+│       │
+│       ├── 📁 services/
+│       │   ├── api.ts                      # Axios instance
+│       │   ├── auth.service.ts
+│       │   ├── document.service.ts
+│       │   └── icd10.service.ts
+│       │
+│       ├── 📁 components/
+│       │   ├── 📁 common/
+│       │   │   ├── Button.tsx
+│       │   │   ├── Input.tsx
+│       │   │   ├── Select.tsx
+│       │   │   ├── Modal.tsx
+│       │   │   ├── Table.tsx
+│       │   │   ├── Card.tsx
+│       │   │   ├── Badge.tsx
+│       │   │   ├── Spinner.tsx
+│       │   │   └── Pagination.tsx
+│       │   │
+│       │   ├── 📁 layout/
+│       │   │   ├── Header.tsx
+│       │   │   ├── Sidebar.tsx
+│       │   │   ├── Footer.tsx
+│       │   │   └── MainLayout.tsx
+│       │   │
+│       │   ├── 📁 forms/
+│       │   │   ├── FormField.tsx
+│       │   │   ├── DatePicker.tsx
+│       │   │   ├── Autocomplete.tsx
+│       │   │   └── FileUpload.tsx
+│       │   │
+│       │   ├── 📁 documents/
+│       │   │   ├── DocumentCard.tsx
+│       │   │   ├── DocumentQueue.tsx
+│       │   │   ├── DocumentDetail.tsx
+│       │   │   ├── SectionForm.tsx
+│       │   │   ├── FieldHighlighter.tsx
+│       │   │   └── ConfidenceIndicator.tsx
+│       │   │
+│       │   ├── 📁 medical/
+│       │   │   ├── ICD10Autocomplete.tsx
+│       │   │   ├── CauseOfDeathForm.tsx
+│       │   │   ├── AnomalyWarnings.tsx
+│       │   │   └── DoctorCertificationForm.tsx
+│       │   │
+│       │   └── 📁 admin/
+│       │       ├── UserManagement.tsx
+│       │       ├── AuditLogViewer.tsx
+│       │       ├── SystemStats.tsx
+│       │       └── ConfigPanel.tsx
+│       │
+│       ├── 📁 pages/
+│       │   ├── 📁 auth/
+│       │   │   ├── LoginPage.tsx
+│       │   │   └── LogoutPage.tsx
+│       │   │
+│       │   ├── 📁 agent/
+│       │   │   ├── AgentDashboard.tsx
+│       │   │   └── CertificateDetail.tsx
+│       │   │
+│       │   ├── 📁 doctor/
+│       │   │   ├── DoctorDashboard.tsx
+│       │   │   └── MedicalReview.tsx
+│       │   │
+│       │   ├── 📁 admin/
+│       │   │   └── AdminDashboard.tsx
+│       │   │
+│       │   ├── 📁 public/
+│       │   │   ├── FamilyAccess.tsx
+│       │   │   └── CertificateView.tsx
+│       │   │
+│       │   └── 📁 errors/
+│       │       └── NotFoundPage.tsx
+│       │
+│       └── 📁 utils/
+│           ├── formatters.ts
+│           ├── validators.ts
+│           ├── dateUtils.ts
+│           └── arabicUtils.ts              # RTL helpers
+│
+├── 📁 INFRASTRUCTURE
+│   │
+│   ├── 📁 docker/
+│   │   ├── Dockerfile
+│   │   ├── Dockerfile.prod
+│   │   └── nginx.conf
+│   │
+│   ├── docker-compose.yml
+│   ├── docker-compose.prod.yml
+│   │
+│   └── 📁 k8s/                            # Kubernetes (optional)
+│       ├── deployment.yml
+│       ├── service.yml
+│       └── configmap.yml
+│
+├── 📁 CI/CD
+│   │
+│   └── 📁 .github/
+│       └── 📁 workflows/
+│           ├── ci.yml                     # Lint + Test
+│           ├── cd.yml                     # Deploy
+│           └── security.yml               # Security scan
+│
+├── 📁 CONFIGURATION FILES
+│   │
+│   ├── 📁 config/
+│   │   ├── template_zones.json            # Zone coordinates
+│   │   ├── anomaly_rules.json             # Detection rules
+│   │   ├── field_mappings.json            # Field configurations
+│   │   └── 📁 locales/
+│   │       ├── ar.json                    # Arabic translations
+│   │       └── fr.json                    # French translations
+│   │
+│   └── 📁 scripts/
+│       ├── generate_synthetic.py          # Synthetic data
+│       ├── render_images.py               # Image rendering
+│       ├── augment_data.py                # Data augmentation
+│       ├── run_pipeline.py                # Full pipeline
+│       └── seed_database.py               # Initial data
+│
+├── 📁 AI COPILOT INSTRUCTION FILES
+│   │
+│   ├── instructions.md                    # Main instructions
+│   ├── plan_mode_prioritized.md           # Phase plan
+│   ├── plan_mode_guided.md                # Copy-paste prompts
+│   ├── lessons.md                         # Self-improvement log
+│   └── worklog.md                         # Progress tracking
+│
+├── 📁 TESTS
+│   │
+│   ├── 📁 unit/
+│   │   ├── test_models.py
+│   │   ├── test_services.py
+│   │   └── test_utils.py
+│   │
+│   ├── 📁 integration/
+│   │   ├── test_api.py
+│   │   ├── test_workflows.py
+│   │   └── test_ocr.py
+│   │
+│   ├── 📁 e2e/
+│   │   └── test_user_flows.py
+│   │
+│   ├── conftest.py                        # Pytest fixtures
+│   └── pytest.ini
+│
+├── 📁 DOCS
+│   │
+│   ├── README.md
+│   ├── API.md
+│   ├── DEPLOYMENT.md
+│   ├── CONTRIBUTING.md
+│   └── 📁 diagrams/
+│       ├── architecture.png
+│       └── workflow.png
+│
+└── 📁 ROOT FILES
+    │
+    ├── .gitignore
+    ├── .env.example
+    ├── .python-version
+    ├── Makefile                          # Common commands
+    └── LICENSE
+```
+
+---
+
+## 📋 FILE COUNT SUMMARY
+
+| Category | Files |
+|----------|-------|
+| **Backend** | ~35 files |
+| **Frontend** | ~45 files |
+| **Infrastructure** | ~6 files |
+| **CI/CD** | ~3 files |
+| **Configuration** | ~7 files |
+| **Copilot Instructions** | 5 files |
+| **Tests** | ~10 files |
+| **Docs** | ~5 files |
+| **TOTAL** | **~116 files** |
+
+---
+
+## 🎯 MINIMUM VIABLE STRUCTURE (Start Here)
+
+```
+project_root/
+│
+├── manage.py
+├── requirements.txt
+│
+├── config/
+│   ├── settings/
+│   │   └── base.py
+│   ├── urls.py
+│   └── celery.py
+│
+├── apps/
+│   ├── core/
+│   │   └── models.py
+│   ├── users/
+│   │   ├── models.py
+│   │   └── views.py
+│   ├── documents/
+│   │   ├── models.py
+│   │   └── views.py
+│   └── ocr/
+│       ├── engine.py
+│       └── detector.py
+│
+├── frontend/
+│   └── src/
+│       ├── App.tsx
+│       ├── pages/
+│       │   ├── Dashboard.tsx
+│       │   └── Detail.tsx
+│       └── components/
+│           └── common/
+│
+├── config/
+│   └── template_zones.json
+│
+├── docker-compose.yml
+├── Dockerfile
+│
+└── instructions.md
+```
+
+**Minimum count: ~25 files**
+
+---
+
+## 📦 KEY MODELS STRUCTURE
+
+```
+users/models.py
+├── User (AbstractUser)
+│   ├── role: [agent, doctor, admin, family]
+│   └── is_active
+│
+├── AgentProfile
+│   ├── user (FK)
+│   ├── employee_id
+│   └── statistics
+│
+├── DoctorProfile
+│   ├── user (FK)
+│   ├── license_number
+│   └── specialization
+│
+└── AdminProfile
+    └── user (FK)
+
+documents/models.py
+├── Document
+│   ├── barcode (unique)
+│   ├── template_type
+│   ├── status [pending, review, approved, rejected]
+│   ├── section_1 (JSON)
+│   ├── section_2 (JSON)
+│   ├── section_3 (JSON)
+│   ├── section_4 (JSON)
+│   ├── section_5 (JSON)
+│   ├── confidence_score
+│   ├── family_uuid
+│   ├── family_pin
+│   ├── created_by (FK User)
+│   └── reviewed_by (FK User)
+│
+├── DocumentTemplate
+│   ├── name
+│   ├── code [MOD2, MOD4]
+│   ├── zones (JSON)
+│   └── is_active
+│
+├── ExtractedField
+│   ├── document (FK)
+│   ├── field_name
+│   ├── raw_value
+│   ├── corrected_value
+│   ├── confidence
+│   └── is_verified
+│
+└── ProcessingJob
+    ├── document (FK)
+    ├── status
+    ├── error_message
+    └── started_at
+
+ocr/models.py (if needed)
+├── OCRTask
+│   ├── document (FK)
+│   ├── engine_version
+│   ├── processing_time
+│   └── results (JSON)
+│
+└── TrainingData
+    ├── image_path
+    ├── ground_truth (JSON)
+    └── is_validated
+```
+
+---
+
+## 🔄 API ENDPOINTS STRUCTURE
+
+```
+/api/v1/
+│
+├── /auth/
+│   ├── POST   /login/
+│   ├── POST   /logout/
+│   └── POST   /refresh/
+│
+├── /users/
+│   ├── GET    /                   # List (admin)
+│   ├── POST   /                   # Create (admin)
+│   ├── GET    /{id}/              # Detail
+│   ├── PATCH  /{id}/              # Update
+│   └── DELETE /{id}/              # Delete (admin)
+│
+├── /documents/
+│   ├── GET    /                   # List (role-filtered)
+│   ├── POST   /                   # Upload
+│   ├── GET    /{id}/              # Detail
+│   ├── PATCH  /{id}/              # Update sections
+│   ├── POST   /{id}/submit/       # Submit for review
+│   ├── POST   /{id}/approve/      # Approve (doctor)
+│   ├── POST   /{id}/reject/       # Reject (doctor)
+│   ├── GET    /{id}/pdf/          # Download PDF
+│   └── GET    /{id}/fhir/         # FHIR export
+│
+├── /public/
+│   ├── POST   /access/            # UUID + PIN validation
+│   └── GET    /{uuid}/            # View certificate
+│
+├── /ocr/
+│   └── POST   /process/           # Manual OCR trigger
+│
+├── /icd10/
+│   ├── GET    /search/            # Autocomplete search
+│   └── GET    /{code}/            # Code details
+│
+└── /admin/
+    ├── GET    /stats/             # System statistics
+    ├── GET    /audit-log/         # Audit entries
+    └── GET    /config/            # System config
+```
+
+---
+
+## 🗄️ DATABASE SCHEMA
+
+```sql
+-- Users
+CREATE TABLE users (
+    id UUID PRIMARY KEY,
+    email VARCHAR(255) UNIQUE NOT NULL,
+    role VARCHAR(20) NOT NULL,  -- agent, doctor, admin, family
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP
+);
+
+-- Documents
+CREATE TABLE documents (
+    id UUID PRIMARY KEY,
+    barcode VARCHAR(20) UNIQUE NOT NULL,
+    template_type VARCHAR(10) NOT NULL,  -- MOD2, MOD4
+    status VARCHAR(20) NOT NULL,  -- pending, review, approved, rejected
+    
+    section_1 JSONB DEFAULT '{}',  -- Demographics
+    section_2 JSONB DEFAULT '{}',  -- Death details
+    section_3 JSONB DEFAULT '{}',  -- Family info
+    section_4 JSONB DEFAULT '{}',  -- Medical causes (doctor only)
+    section_5 JSONB DEFAULT '{}',  -- Certification (doctor only)
+    
+    confidence_score DECIMAL(3,2),
+    
+    family_uuid UUID,
+    family_pin_hash VARCHAR(128),
+    
+    created_by_id UUID REFERENCES users(id),
+    reviewed_by_id UUID REFERENCES users(id),
+    
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP
+);
+
+-- Audit Log
+CREATE TABLE audit_log (
+    id UUID PRIMARY KEY,
+    user_id UUID REFERENCES users(id),
+    action VARCHAR(50) NOT NULL,
+    resource_type VARCHAR(50),
+    resource_id UUID,
+    old_values JSONB,
+    new_values JSONB,
+    ip_address INET,
+    created_at TIMESTAMP
+);
+
+-- Processing Jobs
+CREATE TABLE processing_jobs (
+    id UUID PRIMARY KEY,
+    document_id UUID REFERENCES documents(id),
+    job_type VARCHAR(50),  -- ocr, export, etc.
+    status VARCHAR(20),  -- pending, running, completed, failed
+    error_message TEXT,
+    started_at TIMESTAMP,
+    completed_at TIMESTAMP
+);
+
+-- Indexes
+CREATE INDEX idx_documents_status ON documents(status);
+CREATE INDEX idx_documents_barcode ON documents(barcode);
+CREATE INDEX idx_documents_family_uuid ON documents(family_uuid);
+CREATE INDEX idx_audit_log_user ON audit_log(user_id);
+CREATE INDEX idx_audit_log_created ON audit_log(created_at);
+```
+
+---
+
+## 🚀 MAKEFILE COMMANDS
+
+```makefile
+# Development
+dev:
+	docker-compose up -d
+
+dev-logs:
+	docker-compose logs -f
+
+dev-down:
+	docker-compose down -v
+
+# Backend
+migrate:
+	python manage.py migrate
+
+makemigrations:
+	python manage.py makemigrations
+
+shell:
+	python manage.py shell
+
+# Testing
+test:
+	pytest --cov=apps
+
+test-ocr:
+	pytest apps/ocr/tests/
+
+# Frontend
+frontend-install:
+	cd frontend && npm install
+
+frontend-dev:
+	cd frontend && npm run dev
+
+frontend-build:
+	cd frontend && npm run build
+
+# Synthetic Data
+synthetic:
+	python scripts/generate_synthetic.py
+
+augment:
+	python scripts/augment_data.py
+
+# Deployment
+build:
+	docker-compose -f docker-compose.prod.yml build
+
+deploy:
+	docker-compose -f docker-compose.prod.yml up -d
+```
+
+---
+
+## ✅ USAGE
+
+1. **Copy this structure** to start any document processing project
+2. **Rename apps** based on your domain (documents → invoices, contracts, etc.)
+3. **Modify models** to match your document sections
+4. **Update instructions.md** with your domain rules
+5. **Run**: `make dev` to start development environment

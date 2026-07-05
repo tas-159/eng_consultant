@@ -1,0 +1,115 @@
+{
+  "format-v1": {
+    "name": "Tunisia Standard Format 1",
+    "description": "Certificate format with filled square checkboxes",
+    "checkbox_style": "filled_squares",
+    "image_size": {"width": 1648, "height": 2440, "dpi": 300},
+    "zones": {
+      "header": {
+        "barcode": {"x": 100, "y": 80, "w": 400, "h": 50, "type": "barcode", "language": "none"},
+        "serial_number": {"x": 100, "y": 140, "w": 300, "h": 40, "type": "text", "language": "none"}
+      },
+      "section1": {
+        "death_date": {"x": 600, "y": 200, "w": 200, "h": 35, "type": "date", "language": "fra"},
+        "death_time": {"x": 850, "y": 200, "w": 150, "h": 35, "type": "text", "language": "fra"},
+        "burial_restriction_yes": {"x": 300, "y": 250, "w": 30, "h": 30, "type": "checkbox"},
+        "burial_restriction_no": {"x": 350, "y": 250, "w": 30, "h": 30, "type": "checkbox"},
+        "closed_coffin_yes": {"x": 500, "y": 250, "w": 30, "h": 30, "type": "checkbox"},
+        "closed_coffin_no": {"x": 550, "y": 250, "w": 30, "h": 30, "type": "checkbox"},
+        "issue_place": {"x": 400, "y": 280, "w": 300, "h": 35, "type": "text", "language": "ara"},
+        "issue_date": {"x": 750, "y": 280, "w": 200, "h": 35, "type": "date", "language": "fra"},
+        "issue_time": {"x": 980, "y": 280, "w": 100, "h": 35, "type": "text", "language": "fra"}
+      },
+      "section2": {
+        "local_community": {"x": 350, "y": 380, "w": 300, "h": 35, "type": "text", "language": "ara"},
+        "delegation": {"x": 350, "y": 420, "w": 300, "h": 35, "type": "text", "language": "ara"},
+        "governorate": {"x": 350, "y": 460, "w": 300, "h": 35, "type": "text", "language": "ara"},
+        "date_of_birth": {"x": 350, "y": 500, "w": 200, "h": 35, "type": "date", "language": "fra"},
+        "place_of_birth": {"x": 350, "y": 540, "w": 300, "h": 35, "type": "text", "language": "ara"},
+        "full_name": {"x": 350, "y": 580, "w": 400, "h": 35, "type": "text", "language": "ara"},
+        "gender_male": {"x": 850, "y": 580, "w": 30, "h": 30, "type": "checkbox"},
+        "gender_female": {"x": 900, "y": 580, "w": 30, "h": 30, "type": "checkbox"},
+        "profession": {"x": 350, "y": 620, "w": 300, "h": 35, "type": "text", "language": "ara"},
+        "marital_status_single": {"x": 750, "y": 620, "w": 30, "h": 30, "type": "checkbox"},
+        "marital_status_married": {"x": 800, "y": 620, "w": 30, "h": 30, "type": "checkbox"},
+        "marital_status_widowed": {"x": 850, "y": 620, "w": 30, "h": 30, "type": "checkbox"},
+        "marital_status_divorced": {"x": 900, "y": 620, "w": 30, "h": 30, "type": "checkbox"},
+        "nationality": {"x": 350, "y": 700, "w": 200, "h": 35, "type": "text", "language": "ara"}
+      },
+      "section3": {
+        "doctor_council_id": {"x": 400, "y": 800, "w": 200, "h": 35, "type": "number", "language": "fra"},
+        "doctor_workplace": {"x": 400, "y": 840, "w": 400, "h": 35, "type": "text", "language": "ara"},
+        "was_treating_yes": {"x": 900, "y": 840, "w": 30, "h": 30, "type": "checkbox"},
+        "was_treating_no": {"x": 950, "y": 840, "w": 30, "h": 30, "type": "checkbox"},
+        "applicant_name": {"x": 400, "y": 880, "w": 400, "h": 35, "type": "text", "language": "ara"},
+        "applicant_cin": {"x": 400, "y": 920, "w": 200, "h": 35, "type": "number", "language": "fra"}
+      },
+      "section4": {
+        "cause_a_text": {"x": 400, "y": 1050, "w": 500, "h": 40, "type": "text", "language": "fra"},
+        "cause_a_duration_days": {"x": 150, "y": 1050, "w": 50, "h": 40, "type": "number", "language": "fra"},
+        "cause_a_duration_months": {"x": 100, "y": 1050, "w": 50, "h": 40, "type": "number", "language": "fra"},
+        "cause_a_duration_years": {"x": 50, "y": 1050, "w": 50, "h": 40, "type": "number", "language": "fra"},
+        "cause_b_text": {"x": 400, "y": 1100, "w": 500, "h": 40, "type": "text", "language": "fra"},
+        "cause_b_duration_days": {"x": 150, "y": 1100, "w": 50, "h": 40, "type": "number", "language": "fra"},
+        "cause_b_duration_months": {"x": 100, "y": 1100, "w": 50, "h": 40, "type": "number", "language": "fra"},
+        "cause_b_duration_years": {"x": 50, "y": 1100, "w": 50, "h": 40, "type": "number", "language": "fra"},
+        "cause_c_text": {"x": 400, "y": 1150, "w": 500, "h": 40, "type": "text", "language": "fra"},
+        "cause_d_text": {"x": 400, "y": 1200, "w": 500, "h": 40, "type": "text", "language": "fra"},
+        "contributing_factors": {"x": 200, "y": 1280, "w": 700, "h": 50, "type": "text", "language": "fra"}
+      },
+      "section5": {
+        "pregnancy_yes": {"x": 400, "y": 1400, "w": 30, "h": 30, "type": "checkbox"},
+        "pregnancy_no": {"x": 450, "y": 1400, "w": 30, "h": 30, "type": "checkbox"},
+        "pregnancy_interval": {"x": 500, "y": 1400, "w": 200, "h": 35, "type": "text", "language": "fra"},
+        "accident_description": {"x": 200, "y": 1450, "w": 700, "h": 35, "type": "text", "language": "ara+fra"},
+        "work_accident_yes": {"x": 300, "y": 1500, "w": 30, "h": 30, "type": "checkbox"},
+        "work_accident_no": {"x": 350, "y": 1500, "w": 30, "h": 30, "type": "checkbox"},
+        "work_accident_unclear": {"x": 400, "y": 1500, "w": 30, "h": 30, "type": "checkbox"},
+        "autopsy_no": {"x": 600, "y": 1500, "w": 30, "h": 30, "type": "checkbox"},
+        "autopsy_yes_available": {"x": 650, "y": 1500, "w": 30, "h": 30, "type": "checkbox"},
+        "autopsy_yes_unavailable": {"x": 700, "y": 1500, "w": 30, "h": 30, "type": "checkbox"},
+        "place_of_death_home": {"x": 300, "y": 1550, "w": 30, "h": 30, "type": "checkbox"},
+        "place_of_death_hospital": {"x": 400, "y": 1550, "w": 30, "h": 30, "type": "checkbox"},
+        "place_of_death_other": {"x": 500, "y": 1550, "w": 30, "h": 30, "type": "checkbox"}
+      }
+    }
+  },
+  "format-v2": {
+    "name": "Tunisia Standard Format 2",
+    "description": "Certificate format with checkmark checkboxes",
+    "checkbox_style": "checkmarks",
+    "image_size": {"width": 1650, "height": 2340, "dpi": 300},
+    "zones": {
+      "header": {
+        "barcode": {"x": 100, "y": 80, "w": 400, "h": 50, "type": "barcode", "language": "none"},
+        "serial_number": {"x": 100, "y": 140, "w": 300, "h": 40, "type": "text", "language": "none"}
+      },
+      "section1": {
+        "death_date": {"x": 600, "y": 200, "w": 200, "h": 35, "type": "date", "language": "ara"},
+        "death_time": {"x": 850, "y": 200, "w": 150, "h": 35, "type": "text", "language": "ara"}
+      },
+      "section2": {
+        "full_name": {"x": 350, "y": 400, "w": 400, "h": 35, "type": "text", "language": "ara"},
+        "gender_male": {"x": 850, "y": 400, "w": 30, "h": 30, "type": "checkbox"},
+        "gender_female": {"x": 900, "y": 400, "w": 30, "h": 30, "type": "checkbox"},
+        "date_of_birth": {"x": 350, "y": 450, "w": 200, "h": 35, "type": "date", "language": "ara"},
+        "profession": {"x": 350, "y": 500, "w": 300, "h": 35, "type": "text", "language": "ara"}
+      },
+      "section3": {
+        "doctor_council_id": {"x": 400, "y": 700, "w": 200, "h": 35, "type": "number", "language": "ara"},
+        "applicant_name": {"x": 400, "y": 750, "w": 400, "h": 35, "type": "text", "language": "ara"},
+        "applicant_cin": {"x": 400, "y": 800, "w": 200, "h": 35, "type": "number", "language": "ara"}
+      },
+      "section4": {
+        "cause_a_text": {"x": 400, "y": 960, "w": 500, "h": 40, "type": "text", "language": "ara"},
+        "cause_b_text": {"x": 400, "y": 1020, "w": 500, "h": 40, "type": "text", "language": "ara"},
+        "cause_c_text": {"x": 400, "y": 1080, "w": 500, "h": 40, "type": "text", "language": "ara"}
+      },
+      "section5": {
+        "autopsy_no": {"x": 600, "y": 1200, "w": 30, "h": 30, "type": "checkbox"},
+        "autopsy_yes": {"x": 650, "y": 1200, "w": 30, "h": 30, "type": "checkbox"},
+        "place_of_death_hospital": {"x": 400, "y": 1300, "w": 30, "h": 30, "type": "checkbox"}
+      }
+    }
+  }
+}

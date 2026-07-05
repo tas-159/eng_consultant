@@ -1,0 +1,1601 @@
+# Copilot Instructions — شهادة الوفاة OCR System
+# Version: FINAL — All scenarios covered, all fixes applied
+# Last updated: based on real certificate scan analysis (mod1.pdf)
+
+---
+
+## 1. PROJECT OVERVIEW
+
+### What this system does
+A digitization system for Tunisian death certificates (شهادة الوفاة) issued by the
+Ministry of Health. A typing agent scans the handwritten paper certificate, the AI
+reads it in 3 separate OCR passes (one per form section), pre-fills the digital form,
+and the agent only corrects what the AI got wrong.
+
+### Roles in the system
+| Role | Arabic | Permissions |
+|------|--------|------------|
+| agent | عون إدخال | Scan, review, correct, validate |
+| doctor | طبيب | Approve, reject, fill red fields (Step 3) |
+| admin | مدير | All permissions + user management + stats |
+| famille | عائلة | View approved certificate only + upload physical copy |
+
+### Real-world observations from actual certificate scan (mod1.pdf)
+- Cause of death fields written entirely in FRENCH: "Infection du myocarde", "Diabetes", "Hypertension"
+- Numbers are Western digits (24950, 26/3/2022) — NO Arabic-Indic numerals
+- Doctor writes OUTSIDE designated lines — zone cropping must be flexible (+30px padding)
+- A stamp overlaps the signature area — must be detected and masked before OCR
+- Barcode B2020 000008264 is machine-readable — extract via pyzbar, not OCR
+- Red handwriting appears (E146, field annotations) — preprocessing must not filter red ink
+- Form reference number top-left (2088000029) written in pen above the barcode
+- Parts 1, 2, 3 are physically separated sections with different OCR language needs:
+  - Part 1 (demographics): `ara+fra` — Arabic names, French dates/numbers
+  - Part 2 (causes of death): `fra` PRIMARY — doctors write diagnoses in French
+  - Part 3 (additional info): `ara` — checkboxes mostly, minimal text
+
+### Key constraints
+- Arabic interface everywhere — French allowed in input fields
+- Numbers are always Western (0-9), never Arabic-Indic
+- ICD-10/11 + SNOMED: autocomplete suggestions only, not mandatory validation
+- Family portal: same app, separate role, view-only + upload
+- Full audit trail: every action logged with user, timestamp, before/after values
+- Dev → prod: 2-hour switch max (one env var, one docker command)
+
+---
+
+## 2. REPOSITORY SETUP (follow in exact order)
+
+### Step 1 — Clone base boilerplate
+```bash
+git clone https://github.com/vintasoftware/django-react-boilerplate.git ocr-deces
+cd ocr-deces
+```
+
+### Step 2 — Clean up boilerplate
+```bash
+# Remove unused boilerplate apps not needed for this project
+rm -rf frontend/js/utils/featureFlags* 
+# Keep: webpack config, Tailwind, Django setup — do NOT touch
+```
+
+### Step 3 — Create your apps
+```bash
+cd backend
+python manage.py startapp accounts
+python manage.py startapp certificates  
+python manage.py startapp ocr
+python manage.py startapp audit
+python manage.py startapp icd
+```
+
+### Step 4 — System dependencies (Ubuntu/Debian)
+```bash
+sudo apt-get update
+sudo apt-get install -y \
+  tesseract-ocr \
+  tesseract-ocr-ara \
+  tesseract-ocr-fra \
+  libgl1-mesa-glx \
+  libzbar0 \
+  poppler-utils    # PDF → image conversion
+```
+
+### Step 5 — Python environment
+```bash
+python -m venv venv
+source venv/bin/activate
+pip install -r requirements/local.txt
+```
+
+### Step 6 — Environment file
+```bash
+cp .env.example .env
+# Edit .env — see Section 10 for all variables
+```
+
+### Step 7 — Database + superuser
+```bash
+python manage.py makemigrations accounts certificates ocr audit icd
+python manage.py migrate
+python manage.py createsuperuser
+python manage.py load_icd_codes  # custom management command — see Section 9
+```
+
+### Step 8 — Verify setup
+```bash
+python manage.py runserver  # Must start with no errors on localhost:8000
+cd frontend && npm install && npm run dev  # Must start on localhost:3000
+```
+
+### Step 9 — Git initial commit
+```bash
+git add .
+git commit -m "chore: initial project setup with all apps"
+git push origin main
+```
+
+---
+
+## 3. COMPLETE FOLDER STRUCTURE WITH EXPLANATIONS
+
+```
+ocr-deces/
+│
+├── backend/
+│   │
+│   ├── apps/
+│   │   │
+│   │   ├── accounts/
+│   │   │   # PURPOSE: User management — CustomUser model with role field,
+│   │   │   # JWT authentication endpoints, per-role permission classes.
+│   │   │   # Everything about WHO can do WHAT lives here.
+│   │   │   ├── models.py          # CustomUser(AbstractUser) + Role choices
+│   │   │   ├── serializers.py     # UserSerializer, LoginSerializer
+│   │   │   ├── views.py           # LoginView, LogoutView, ProfileView, UserListView(admin)
+│   │   │   ├── permissions.py     # IsAgent, IsDoctor, IsAdmin, IsFamille, IsAgentOrAdmin
+│   │   │   ├── urls.py            # /api/v1/auth/*
+│   │   │   └── admin.py           # CustomUser in Django admin with role filter
+│   │   │
+│   │   ├── certificates/
+│   │   │   # PURPOSE: Core business logic — the شهادة الوفاة data model.
+│   │   │   # Contains the 4 models (main + 3 form steps), serializers,
+│   │   │   # CRUD views, workflow actions (validate/approve/reject),
+│   │   │   # and the Django signal that auto-creates sub-models.
+│   │   │   ├── models/
+│   │   │   │   ├── __init__.py    # Exports all 4 models
+│   │   │   │   ├── certificate.py # DeathCertificate — main model, status machine
+│   │   │   │   ├── part1.py       # DemographicData — Step 1 fields
+│   │   │   │   ├── part2.py       # CauseOfDeath — Step 2 fields (A/B/C/D rows)
+│   │   │   │   └── part3.py       # AdditionalMedicalInfo — Step 3 fields
+│   │   │   ├── signals.py         # post_save → auto-create Part1+Part2+Part3
+│   │   │   ├── serializers/
+│   │   │   │   ├── __init__.py
+│   │   │   │   ├── certificate.py # CertificateListSerializer, CertificateDetailSerializer
+│   │   │   │   ├── part1.py       # DemographicDataSerializer
+│   │   │   │   ├── part2.py       # CauseOfDeathSerializer
+│   │   │   │   └── part3.py       # AdditionalMedicalInfoSerializer
+│   │   │   ├── views.py           # CertificateViewSet + workflow action views
+│   │   │   ├── urls.py            # /api/v1/certificates/*
+│   │   │   ├── filters.py         # django-filter: status, date range, agent
+│   │   │   └── admin.py           # Inline admin for all 3 sub-models
+│   │   │
+│   │   ├── ocr/
+│   │   │   # PURPOSE: Everything related to reading the scanned image.
+│   │   │   # The pipeline is: preprocess → detect barcode → run 3 separate
+│   │   │   # OCR passes (one per form section) → extract fields → return JSON.
+│   │   │   # This is the most complex app — treat it as a standalone service.
+│   │   │   ├── models.py          # ScanDocument — stores image + raw OCR results
+│   │   │   ├── zone_map.py        # CRITICAL: pixel coordinates of every field zone
+│   │   │   ├── services/
+│   │   │   │   ├── __init__.py
+│   │   │   │   ├── preprocessor.py   # OpenCV pipeline: denoise, binarize, deskew
+│   │   │   │   ├── barcode.py        # pyzbar barcode extraction (B2020 000008264)
+│   │   │   │   ├── stamp_detector.py # Detect/mask doctor stamp before OCR
+│   │   │   │   ├── engine.py         # Tesseract + EasyOCR orchestration per section
+│   │   │   │   ├── extractor_p1.py   # Part 1 text → structured fields (ara+fra)
+│   │   │   │   ├── extractor_p2.py   # Part 2 text → structured fields (fra primary)
+│   │   │   │   └── extractor_p3.py   # Part 3 text → structured fields (checkboxes)
+│   │   │   ├── views.py           # POST /api/v1/ocr/scan/
+│   │   │   ├── serializers.py
+│   │   │   └── urls.py
+│   │   │
+│   │   ├── audit/
+│   │   │   # PURPOSE: Immutable audit trail — logs every action taken on every
+│   │   │   # certificate. Who viewed, who edited which field (stores before/after),
+│   │   │   # who validated, who approved, when family uploaded/viewed.
+│   │   │   # Records are NEVER deleted or modified — append-only.
+│   │   │   ├── models.py          # AuditLog model
+│   │   │   ├── mixins.py          # AuditMixin for views — auto-logs on save/view
+│   │   │   ├── middleware.py      # Captures family portal views
+│   │   │   ├── serializers.py
+│   │   │   ├── views.py           # GET /api/v1/audit/{certificate_id}/ (admin only)
+│   │   │   └── urls.py
+│   │   │
+│   │   └── icd/
+│   │       # PURPOSE: ICD-10/11 and SNOMED code lookup for cause of death
+│   │       # autocomplete. Stores codes in a local SQLite/PostgreSQL table.
+│   │       # Loaded once via management command from a CSV file.
+│   │       # Used exclusively by the Part 2 cause fields autocomplete.
+│   │       ├── models.py          # ICDCode model (code, description_ar, description_fr)
+│   │       ├── views.py           # GET /api/v1/icd/search/?q=... → suggestions
+│   │       ├── serializers.py
+│   │       ├── urls.py
+│   │       └── management/
+│   │           └── commands/
+│   │               └── load_icd_codes.py  # python manage.py load_icd_codes
+│   │
+│   ├── config/
+│   │   # PURPOSE: Django project configuration. settings/ has 3 files:
+│   │   # base.py (shared), local.py (dev, SQLite), production.py (PostgreSQL).
+│   │   # Switch env via DJANGO_SETTINGS_MODULE env variable only.
+│   │   ├── settings/
+│   │   │   ├── base.py            # INSTALLED_APPS, REST_FRAMEWORK, JWT, CORS, etc.
+│   │   │   ├── local.py           # DEBUG=True, SQLite, no email, relaxed security
+│   │   │   └── production.py      # PostgreSQL, Gunicorn, HTTPS, strict security
+│   │   ├── urls.py                # Root URL config → /api/v1/ + /admin/
+│   │   ├── wsgi.py
+│   │   └── asgi.py
+│   │
+│   ├── data/
+│   │   # PURPOSE: Static data files used during development.
+│   │   # NOT committed if it contains real patient data.
+│   │   ├── icd10_codes.csv        # ICD-10 codes CSV for load_icd_codes command
+│   │   ├── test_certificates/     # Synthetic + augmented test images (gitignored if real)
+│   │   └── zone_map_debug/        # Debug images showing zone boxes overlaid on cert
+│   │
+│   ├── requirements/
+│   │   # PURPOSE: Split requirements by environment.
+│   │   # ALWAYS use local.txt for dev, production.txt for deployment.
+│   │   ├── base.txt               # Shared deps (Django, DRF, OCR, etc.)
+│   │   ├── local.txt              # -r base.txt + debug toolbar + pytest
+│   │   └── production.txt         # -r base.txt + gunicorn + sentry
+│   │
+│   └── Dockerfile
+│
+├── frontend/
+│   ├── src/
+│   │   │
+│   │   ├── pages/
+│   │   │   # PURPOSE: Top-level route components — one per page.
+│   │   │   ├── LoginPage.jsx              # /login — all roles
+│   │   │   ├── ScanPage.jsx               # /scan — agent, admin
+│   │   │   ├── ReviewPage/
+│   │   │   │   # PURPOSE: The main work page — 3-step form with OCR image side by side.
+│   │   │   │   ├── index.jsx              # /review/:id — orchestrates 3 steps
+│   │   │   │   ├── Part1Demographic.jsx   # Step 1 — demographics
+│   │   │   │   ├── Part2CauseOfDeath.jsx  # Step 2 — cause rows + ICD autocomplete
+│   │   │   │   └── Part3MedicalInfo.jsx   # Step 3 — checkboxes + red fields
+│   │   │   ├── HistoryPage.jsx            # /history — paginated list, filters
+│   │   │   ├── AdminDashboard.jsx         # /admin — stats + user management
+│   │   │   ├── FamilyView.jsx             # /certificate/:id/view — famille role
+│   │   │   └── FamilyUpload.jsx           # /certificate/:id/upload — famille upload
+│   │   │
+│   │   ├── components/
+│   │   │   # PURPOSE: Reusable UI building blocks.
+│   │   │   ├── OCRImageViewer.jsx     # Scanned image with zoomable zones highlighted
+│   │   │   ├── ConfidenceField.jsx    # Input + color badge (green/orange/red)
+│   │   │   ├── RTLInput.jsx           # Arabic-first input: dir="rtl", lang="ar"
+│   │   │   ├── StepIndicator.jsx      # 3-step progress matching official form
+│   │   │   ├── RoleGuard.jsx          # Wraps routes — redirects on wrong role
+│   │   │   ├── AuditPanel.jsx         # Shows audit trail for a certificate (admin)
+│   │   │   ├── ICDAutocomplete.jsx    # Autocomplete input for ICD/SNOMED codes
+│   │   │   ├── BarcodeDisplay.jsx     # Shows extracted barcode reference number
+│   │   │   └── StatusBadge.jsx        # Color-coded status pill
+│   │   │
+│   │   ├── api/
+│   │   │   # PURPOSE: All HTTP calls — never call axios directly in components.
+│   │   │   ├── client.js          # Axios instance: baseURL, JWT interceptor, auto-refresh
+│   │   │   ├── auth.js            # login(), logout(), getProfile()
+│   │   │   ├── certificates.js    # list(), get(), patch(), validate(), approve()
+│   │   │   ├── ocr.js             # scan(imageFile)
+│   │   │   ├── audit.js           # getAuditLog(certificateId)
+│   │   │   └── icd.js             # search(query)
+│   │   │
+│   │   ├── store/
+│   │   │   # PURPOSE: Global state via Zustand — minimal, flat, no nesting.
+│   │   │   ├── authStore.js       # token, user, role, isAuthenticated, login(), logout()
+│   │   │   └── uiStore.js         # loading states, global error messages
+│   │   │
+│   │   └── utils/
+│   │       # PURPOSE: Pure utility functions — no side effects, no API calls.
+│   │       ├── rtl.js             # isArabicText(str) → bool, for auto dir detection
+│   │       ├── confidence.js      # getConfidenceColor(score) → 'green'|'orange'|'red'
+│   │       └── dateFormat.js      # formatDate(isoString, locale='ar') → Arabic date
+│   │
+│   └── Dockerfile
+│
+├── nginx/
+│   # PURPOSE: Reverse proxy config. In dev it's not used.
+│   # In production it serves React build files and proxies /api/ to Django.
+│   └── nginx.conf
+│
+├── docker-compose.yml             # Dev: PostgreSQL + Django + React
+├── docker-compose.prod.yml        # Prod: PostgreSQL + Gunicorn + Nginx + React build
+│
+└── .github/
+    └── copilot-instructions.md    # This file — read automatically by Copilot
+
+```
+
+---
+
+## 4. MODELS — COMPLETE DEFINITION
+
+### 4.1 CustomUser (apps/accounts/models.py)
+```python
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+class CustomUser(AbstractUser):
+    class Role(models.TextChoices):
+        AGENT   = 'agent',   'عون إدخال'
+        DOCTOR  = 'doctor',  'طبيب'
+        ADMIN   = 'admin',   'مدير'
+        FAMILLE = 'famille', 'عائلة'
+
+    role          = models.CharField(max_length=10, choices=Role.choices, default=Role.AGENT)
+    facility_name = models.CharField(max_length=200, blank=True)  # اسم المؤسسة الصحية
+
+    def __str__(self):
+        return f"{self.username} ({self.get_role_display()})"
+```
+
+### 4.2 DeathCertificate (apps/certificates/models/certificate.py)
+```python
+import uuid
+from django.db import models
+from django.conf import settings
+
+class DeathCertificate(models.Model):
+    class Status(models.TextChoices):
+        SCANNED   = 'scanned',   'تم المسح الضوئي'
+        OCR_DONE  = 'ocr_done',  'تم التعرف الضوئي'
+        IN_REVIEW = 'in_review', 'قيد المراجعة'
+        VALIDATED = 'validated', 'تم التحقق'
+        APPROVED  = 'approved',  'تمت الموافقة'
+        REJECTED  = 'rejected',  'مرفوض'
+        SUBMITTED = 'submitted', 'تم الإرسال'
+
+    id               = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    status           = models.CharField(max_length=20, choices=Status.choices,
+                                        default=Status.SCANNED)
+
+    # Scanned image
+    scanned_image    = models.ImageField(upload_to='scans/%Y/%m/%d/')
+    original_pdf     = models.FileField(upload_to='pdfs/%Y/%m/%d/', null=True, blank=True)
+
+    # Barcode — extracted by pyzbar, not OCR
+    barcode_ref      = models.CharField(max_length=50, blank=True)  # e.g. B2020 000008264
+    form_serial      = models.CharField(max_length=50, blank=True)  # e.g. 2088000029
+
+    # OCR metadata
+    ocr_confidence_p1 = models.FloatField(default=0.0)  # Part 1 global confidence
+    ocr_confidence_p2 = models.FloatField(default=0.0)  # Part 2 global confidence
+    ocr_confidence_p3 = models.FloatField(default=0.0)  # Part 3 global confidence
+    ocr_processed_at  = models.DateTimeField(null=True, blank=True)
+
+    # Workflow actors
+    created_by    = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                      null=True, related_name='created_certificates')
+    validated_by  = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                      null=True, blank=True, related_name='validated_certificates')
+    approved_by   = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                      null=True, blank=True, related_name='approved_certificates')
+    rejection_reason = models.TextField(blank=True)
+
+    # Family access
+    family_access_token = models.UUIDField(default=uuid.uuid4, unique=True)
+    # Share this token with family: /certificate/{family_access_token}/view
+
+    created_at    = models.DateTimeField(auto_now_add=True)
+    updated_at    = models.DateTimeField(auto_now=True)
+    notes         = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'شهادة وفاة'
+        permissions = [
+            ('can_approve', 'يمكنه الموافقة'),
+            ('can_submit',  'يمكنه الإرسال'),
+        ]
+
+    def __str__(self):
+        return f"شهادة {self.barcode_ref or self.id} [{self.get_status_display()}]"
+```
+
+### 4.3 DemographicData — Part 1 (apps/certificates/models/part1.py)
+```python
+class DemographicData(models.Model):
+    certificate = models.OneToOneField('DeathCertificate', on_delete=models.CASCADE,
+                                       related_name='part1')
+
+    # ── Identity ──────────────────────────────────────────
+    last_name             = models.CharField(max_length=100, blank=True)   # الاسم
+    first_name            = models.CharField(max_length=100, blank=True)   # اللقب
+    national_id           = models.CharField(max_length=20, blank=True)
+    national_id_unknown   = models.BooleanField(default=False)             # غير محدد
+
+    # ── Birth ──────────────────────────────────────────────
+    date_of_birth         = models.DateField(null=True, blank=True)
+    birth_country         = models.CharField(max_length=100, default='تونس')
+    birth_country_other   = models.CharField(max_length=100, blank=True)
+    birth_governorate     = models.CharField(max_length=100, blank=True)   # الولاية
+    birth_community       = models.CharField(max_length=100, blank=True)   # الجماعة المحلية
+
+    # ── Residence ─────────────────────────────────────────
+    residence_country          = models.CharField(max_length=100, default='تونس')
+    residence_country_other    = models.CharField(max_length=100, blank=True)
+    residence_governorate      = models.CharField(max_length=100, blank=True)
+    residence_delegation       = models.CharField(max_length=100, blank=True)  # المعتمدية
+    residence_community        = models.CharField(max_length=100, blank=True)
+
+    # ── Personal ───────────────────────────────────────────
+    class Gender(models.TextChoices):
+        MALE    = 'M', 'ذكر'
+        FEMALE  = 'F', 'أنثى'
+        UNKNOWN = 'U', 'غير محدد'
+
+    gender             = models.CharField(max_length=1, choices=Gender.choices,
+                                          default=Gender.UNKNOWN)
+    profession         = models.CharField(max_length=200, blank=True)  # المهنة
+
+    class MaritalStatus(models.TextChoices):
+        SINGLE   = 'S', 'أعزب'
+        MARRIED  = 'M', 'متزوج(ة)'
+        WIDOWED  = 'W', 'أرمل(ة)'
+        DIVORCED = 'D', 'مطلق(ة)'
+        UNKNOWN  = 'U', 'غير محدد'
+
+    marital_status     = models.CharField(max_length=1, choices=MaritalStatus.choices,
+                                          default=MaritalStatus.UNKNOWN)
+    nationality        = models.CharField(max_length=100, default='تونسية')
+    nationality_unknown = models.BooleanField(default=False)
+
+    # ── Death event ────────────────────────────────────────
+    death_governorate  = models.CharField(max_length=100, blank=True)
+    death_crib         = models.CharField(max_length=100, blank=True)      # الكريب
+    death_delegation   = models.CharField(max_length=100, blank=True)
+    death_community    = models.CharField(max_length=100, blank=True)
+    death_datetime     = models.DateTimeField(null=True, blank=True)
+
+    # ── Burial & legal ─────────────────────────────────────
+    class TriState(models.TextChoices):
+        NO      = 'N', 'لا'
+        YES     = 'Y', 'نعم'
+        UNKNOWN = 'U', 'غير محدد'
+
+    burial_legal_obstacle    = models.CharField(max_length=1, choices=TriState.choices,
+                                                default=TriState.UNKNOWN)
+    closed_coffin_hypothesis = models.CharField(max_length=1, choices=TriState.choices,
+                                                default=TriState.UNKNOWN)
+    coffin_closure_date      = models.DateTimeField(null=True, blank=True)  # from real cert
+
+    # ── Doctor declaration ─────────────────────────────────
+    doctor_council_id    = models.CharField(max_length=50, blank=True)  # رقم التسجيل (24950)
+    doctor_workplace     = models.CharField(max_length=200, blank=True)  # مكان مباشرة الطبيب
+    is_attending_doctor  = models.CharField(max_length=1, choices=TriState.choices,
+                                            default=TriState.UNKNOWN)
+
+    # ── Certificate issuance ───────────────────────────────
+    issued_at_place       = models.CharField(max_length=200, blank=True)  # حرر ب
+    issued_at_date        = models.DateField(null=True, blank=True)
+    issued_at_time        = models.TimeField(null=True, blank=True)
+    declarant_id_number   = models.CharField(max_length=20, blank=True)
+    declarant_id_unknown  = models.BooleanField(default=False)
+    declaration_time      = models.TimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"Part1 — {self.last_name} {self.first_name}"
+```
+
+### 4.4 CauseOfDeath — Part 2 (apps/certificates/models/part2.py)
+```python
+class CauseOfDeath(models.Model):
+    certificate = models.OneToOneField('DeathCertificate', on_delete=models.CASCADE,
+                                       related_name='part2')
+
+    # ── القسم الأول — 4 direct cause rows ─────────────────
+    # NOTE: From real certificates, text is written in FRENCH
+    # (e.g. "Infection du myocarde", "Diabetes", "Hypertension")
+    # Each row: free text cause + duration (hours, days, months, years)
+
+    cause_a_text    = models.TextField(blank=True)   # أ — immediate cause
+    cause_a_icd     = models.CharField(max_length=20, blank=True)  # optional ICD code
+    cause_a_hours   = models.PositiveIntegerField(null=True, blank=True)
+    cause_a_days    = models.PositiveIntegerField(null=True, blank=True)
+    cause_a_months  = models.PositiveIntegerField(null=True, blank=True)
+    cause_a_years   = models.PositiveIntegerField(null=True, blank=True)
+
+    cause_b_text    = models.TextField(blank=True)   # ب — due to / as a consequence of
+    cause_b_icd     = models.CharField(max_length=20, blank=True)
+    cause_b_hours   = models.PositiveIntegerField(null=True, blank=True)
+    cause_b_days    = models.PositiveIntegerField(null=True, blank=True)
+    cause_b_months  = models.PositiveIntegerField(null=True, blank=True)
+    cause_b_years   = models.PositiveIntegerField(null=True, blank=True)
+
+    cause_c_text    = models.TextField(blank=True)   # ج
+    cause_c_icd     = models.CharField(max_length=20, blank=True)
+    cause_c_hours   = models.PositiveIntegerField(null=True, blank=True)
+    cause_c_days    = models.PositiveIntegerField(null=True, blank=True)
+    cause_c_months  = models.PositiveIntegerField(null=True, blank=True)
+    cause_c_years   = models.PositiveIntegerField(null=True, blank=True)
+
+    cause_d_text    = models.TextField(blank=True)   # د
+    cause_d_icd     = models.CharField(max_length=20, blank=True)
+    cause_d_hours   = models.PositiveIntegerField(null=True, blank=True)
+    cause_d_days    = models.PositiveIntegerField(null=True, blank=True)
+    cause_d_months  = models.PositiveIntegerField(null=True, blank=True)
+    cause_d_years   = models.PositiveIntegerField(null=True, blank=True)
+
+    # ── Doctor writes OUTSIDE the lines — overflow text ───
+    # When doctor writes beyond a cause row into adjacent space,
+    # OCR captures it here for agent to manually assign
+    overflow_text   = models.TextField(blank=True)
+
+    # ── القسم الثاني — Contributing conditions ─────────────
+    contributing_conditions      = models.TextField(blank=True)
+    contributing_conditions_icd  = models.CharField(max_length=20, blank=True)
+
+    # ── Causality chain validation ─────────────────────────
+    # ERROR SCENARIO: Doctor may write A causes B but medically it should be B→A
+    # Agent marks this field when chain seems reversed or inconsistent
+    causality_flag  = models.BooleanField(default=False)
+    causality_note  = models.TextField(blank=True)
+
+    def __str__(self):
+        return f"Part2 — {self.cause_a_text[:50] if self.cause_a_text else 'empty'}"
+```
+
+### 4.5 AdditionalMedicalInfo — Part 3 (apps/certificates/models/part3.py)
+```python
+class AdditionalMedicalInfo(models.Model):
+    certificate = models.OneToOneField('DeathCertificate', on_delete=models.CASCADE,
+                                       related_name='part3')
+
+    class TriState(models.TextChoices):
+        NO      = 'N', 'لا'
+        YES     = 'Y', 'نعم'
+        UNKNOWN = 'U', 'غير محدد'
+
+    # هل الوفاة حدثت عند الحمل
+    pregnancy_related  = models.CharField(max_length=1, choices=TriState.choices,
+                                          default=TriState.UNKNOWN)
+    pregnancy_interval_months = models.PositiveIntegerField(null=True, blank=True)
+    pregnancy_interval_days   = models.PositiveIntegerField(null=True, blank=True)
+
+    # In case of accident
+    class AccidentClarity(models.TextChoices):
+        NO      = 'N', 'لا'
+        YES     = 'Y', 'نعم'
+        UNCLEAR = 'C', 'غير واضح'
+        UNKNOWN = 'U', 'غير محدد'
+
+    is_work_accident   = models.CharField(max_length=1, choices=AccidentClarity.choices,
+                                          default=AccidentClarity.UNKNOWN)
+
+    class AutopsyStatus(models.TextChoices):
+        NO                = 'N', 'لا'
+        YES_AVAILABLE     = 'A', 'نعم ونتيجة التشريح متوفرة'
+        YES_UNAVAILABLE   = 'B', 'نعم لكن نتيجة التشريح غير ميسورة'
+        UPCOMING          = 'C', 'سيقع'
+        UNKNOWN           = 'U', 'غير محدد'
+
+    autopsy_status = models.CharField(max_length=1, choices=AutopsyStatus.choices,
+                                      default=AutopsyStatus.UNKNOWN)
+
+    class DeathPlace(models.TextChoices):
+        HOME           = '1', 'المنزل'
+        CARE_FACILITY  = '2', 'مؤسسة إيواء'
+        PUBLIC_ROAD    = '3', 'الطريق العام'
+        HEALTH_PUBLIC  = '4', 'المستشفى'
+        HEALTH_PRIVATE = '5', 'مؤسسة صحية خاصة'
+        OTHER          = '6', 'مكان آخر'
+
+    death_place_type  = models.CharField(max_length=1, choices=DeathPlace.choices,
+                                         null=True, blank=True)
+    death_place_other = models.CharField(max_length=200, blank=True)
+
+    # ── Red validation fields — DOCTOR/ADMIN ONLY ──────────
+    # These appear in red on the official form
+    # Agents CANNOT see or edit these fields
+    is_identity_known      = models.BooleanField(null=True)  # هل هوية الجثة معروفة
+    is_standard_compliant  = models.BooleanField(null=True)  # هل مطابقة للمعيار
+
+    class TruncationStatus(models.TextChoices):
+        LOWER   = 'L', 'شهادة مقطوعة من الجزء السفلي'
+        UPPER   = 'U', 'شهادة مقطوعة من الجزء العلوي'
+        NONE    = 'N', 'شهادة غير مبتورة'
+
+    truncation_status = models.CharField(max_length=1, choices=TruncationStatus.choices,
+                                         default=TruncationStatus.NONE)
+
+    def __str__(self):
+        return f"Part3 — {self.certificate_id}"
+```
+
+### 4.6 ScanDocument (apps/ocr/models.py)
+```python
+class ScanDocument(models.Model):
+    certificate        = models.ForeignKey('certificates.DeathCertificate',
+                                           on_delete=models.CASCADE, related_name='scans')
+    image              = models.ImageField(upload_to='ocr_processing/%Y/%m/%d/')
+
+    # Raw OCR output per section
+    raw_text_p1        = models.TextField(blank=True)   # Part 1 raw ara+fra
+    raw_text_p2        = models.TextField(blank=True)   # Part 2 raw fra
+    raw_text_p3        = models.TextField(blank=True)   # Part 3 raw ara
+
+    engine_p1          = models.CharField(max_length=20, default='tesseract')
+    engine_p2          = models.CharField(max_length=20, default='tesseract')
+    engine_p3          = models.CharField(max_length=20, default='tesseract')
+
+    processing_time_ms = models.IntegerField(default=0)
+
+    # Schema: {"last_name": 0.87, "cause_a_text": 0.61, "pregnancy_related": 0.90}
+    # Flat dict: field_name (string) → confidence score (float 0.0–1.0)
+    field_confidences  = models.JSONField(default=dict)
+
+    # True if doctor stamp was detected and masked before OCR
+    stamp_detected     = models.BooleanField(default=False)
+
+    created_at         = models.DateTimeField(auto_now_add=True)
+```
+
+### 4.7 AuditLog (apps/audit/models.py)
+```python
+class AuditLog(models.Model):
+    class Action(models.TextChoices):
+        SCANNED     = 'scanned',      'مسح ضوئي'
+        OCR_RUN     = 'ocr_run',      'تشغيل OCR'
+        FIELD_EDIT  = 'field_edit',   'تعديل حقل'
+        STEP_SAVE   = 'step_save',    'حفظ خطوة'
+        VALIDATED   = 'validated',    'تحقق'
+        APPROVED    = 'approved',     'موافقة'
+        REJECTED    = 'rejected',     'رفض'
+        VIEWED      = 'viewed',       'اطلاع'
+        FAMILY_VIEW = 'family_view',  'اطلاع عائلي'
+        FAMILY_UPLOAD = 'family_upload', 'رفع وثيقة عائلي'
+        EXPORTED    = 'exported',     'تصدير'
+
+    certificate   = models.ForeignKey('certificates.DeathCertificate',
+                                      on_delete=models.CASCADE, related_name='audit_logs')
+    action        = models.CharField(max_length=20, choices=Action.choices)
+    user          = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                      null=True)
+    # For FIELD_EDIT: {"field": "last_name", "before": "بن علي", "after": "بن عل"}
+    details       = models.JSONField(default=dict)
+    ip_address    = models.GenericIPAddressField(null=True)
+    timestamp     = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-timestamp']
+        # NEVER allow update or delete on audit logs
+        default_permissions = ('add', 'view')  # No change, no delete
+
+    def __str__(self):
+        return f"[{self.timestamp}] {self.user} — {self.action} on {self.certificate_id}"
+```
+
+### 4.8 ICDCode (apps/icd/models.py)
+```python
+class ICDCode(models.Model):
+    class Standard(models.TextChoices):
+        ICD10  = 'icd10',  'ICD-10'
+        ICD11  = 'icd11',  'ICD-11'
+        SNOMED = 'snomed', 'SNOMED CT'
+
+    code            = models.CharField(max_length=20, unique=True)  # e.g. I21.9
+    standard        = models.CharField(max_length=10, choices=Standard.choices)
+    description_fr  = models.CharField(max_length=500)  # Infarctus du myocarde
+    description_ar  = models.CharField(max_length=500, blank=True)  # احتشاء عضلة القلب
+
+    class Meta:
+        indexes = [models.Index(fields=['code']), models.Index(fields=['description_fr'])]
+
+    def __str__(self):
+        return f"{self.code} — {self.description_fr}"
+```
+
+---
+
+## 5. CRITICAL DJANGO SIGNAL — AUTO-CREATE SUB-MODELS
+
+```python
+# apps/certificates/signals.py
+# WITHOUT this, every PATCH request to /part1/, /part2/, /part3/ will throw
+# RelatedObjectDoesNotExist. This signal fires when a DeathCertificate is saved.
+
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+from .models import DeathCertificate
+from .models.part1 import DemographicData
+from .models.part2 import CauseOfDeath
+from .models.part3 import AdditionalMedicalInfo
+
+@receiver(post_save, sender=DeathCertificate)
+def create_certificate_parts(sender, instance, created, **kwargs):
+    if created:
+        DemographicData.objects.get_or_create(certificate=instance)
+        CauseOfDeath.objects.get_or_create(certificate=instance)
+        AdditionalMedicalInfo.objects.get_or_create(certificate=instance)
+
+# Register in apps/certificates/apps.py:
+# def ready(self):
+#     import apps.certificates.signals  # noqa
+```
+
+---
+
+## 6. OCR PIPELINE — COMPLETE SPECIFICATION
+
+### 6.1 Zone map (apps/ocr/zone_map.py)
+```python
+# IMPORTANT: These coordinates are for the STANDARD form at 1648x2440 pixels
+# (actual resolution from mod1.pdf scan).
+# ALL zones have +30px padding on each side to handle out-of-line writing.
+# When doctor writes outside the zone, the expanded crop catches it.
+
+# Format: field_name → (x1, y1, x2, y2) on the preprocessed image
+# Coordinates derived from mod1.pdf analysis (1648 wide × 2440 tall)
+
+PART1_ZONES = {
+    # Top identifiers
+    "barcode_zone":       (0,    40,   900,  90),   # B2020 000008264 — use pyzbar not OCR
+    "form_serial":        (0,    0,    500,  40),    # 2088000029 top-left
+
+    # Death event
+    "death_date":         (600,  145,  1100, 185),   # حدثت يوم
+    "death_time":         (1100, 145,  1648, 185),   # على الساعة
+
+    # Deceased identity
+    "community":          (200,  200,  900,  240),   # الجماعة المحلية
+    "delegation":         (200,  240,  900,  280),   # المعتمدية
+    "governorate":        (200,  280,  900,  320),   # الولاية
+    "birth_date":         (200,  320,  700,  360),   # مولودة في
+    "birth_place":        (700,  320,  1200, 360),
+
+    "last_name":          (200,  360,  900,  400),   # الاسم
+    "first_name":         (200,  400,  900,  440),   # اللقب
+    "profession":         (200,  440,  900,  480),   # المهنة
+    "marital_status":     (200,  480,  900,  520),   # الحالة المدنية — checkbox zones below
+    "marital_s1":         (170,  480,  220,  520),   # □ أعزب
+    "marital_s2":         (290,  480,  340,  520),   # □ متزوج
+    "marital_s3":         (480,  480,  530,  520),   # □ أرمل
+    "marital_s4":         (680,  480,  730,  520),   # □ مطلق
+
+    "nationality":        (200,  520,  900,  560),   # الجنسية
+    "death_community":    (200,  560,  900,  600),   # الجماعة المحلية للوفاة
+    "death_local_community": (200, 600, 900, 640),
+
+    # Doctor
+    "doctor_council_id":  (500,  700,  1100, 740),   # رقم التسجيل بالمجلس — 24950
+    "doctor_workplace":   (500,  740,  1648, 780),   # مكان مباشرة الطبيب
+
+    # Issuance
+    "issued_place":       (500,  800,  1000, 840),   # حرر ب
+    "issued_date":        (1000, 800,  1400, 840),   # بتاريخ
+    "issued_time":        (1400, 800,  1648, 840),
+}
+
+PART2_ZONES = {
+    # NOTE: Part 2 section starts at approximately y=900 on the full image
+    # Causes written in FRENCH — use fra OCR, not ara
+    # Rows A, B, C, D each span ~60px height
+    # Duration columns: Heures | Jours | Mois | Années — on the LEFT side (RTL form)
+
+    "cause_a_text":    (500,  960,  1648, 1020),  # أ — immediate cause (French text)
+    "cause_a_hours":   (480,  960,  540,  1020),
+    "cause_a_days":    (390,  960,  450,  1020),
+    "cause_a_months":  (300,  960,  360,  1020),
+    "cause_a_years":   (200,  960,  260,  1020),
+
+    "cause_b_text":    (500,  1020, 1648, 1080),
+    "cause_b_hours":   (480,  1020, 540,  1080),
+    "cause_b_days":    (390,  1020, 450,  1080),
+    "cause_b_months":  (300,  1020, 360,  1080),
+    "cause_b_years":   (200,  1020, 260,  1080),
+
+    "cause_c_text":    (500,  1080, 1648, 1140),
+    "cause_c_hours":   (480,  1080, 540,  1140),
+    "cause_c_days":    (390,  1080, 450,  1140),
+    "cause_c_months":  (300,  1080, 360,  1140),
+    "cause_c_years":   (200,  1080, 260,  1140),
+
+    "cause_d_text":    (500,  1140, 1648, 1200),
+    "cause_d_hours":   (480,  1140, 540,  1200),
+    "cause_d_days":    (390,  1140, 450,  1200),
+    "cause_d_months":  (300,  1140, 360,  1200),
+    "cause_d_years":   (200,  1140, 260,  1200),
+
+    "contributing":    (200,  1260, 1648, 1340),
+}
+
+PART3_ZONES = {
+    # Part 3 section starts at approximately y=1400
+    "pregnancy_no":     (1580, 1440, 1648, 1480),   # □ لا
+    "pregnancy_yes":    (1500, 1440, 1560, 1480),   # □ نعم
+    "pregnancy_months": (700,  1440, 900,  1480),
+    "pregnancy_days":   (500,  1440, 700,  1480),
+
+    "work_accident_no":  (1580, 1540, 1648, 1580),
+    "work_accident_yes": (1500, 1540, 1560, 1580),
+    "work_accident_unk": (1400, 1540, 1460, 1580),  # غير واضح
+
+    "autopsy_no":       (1580, 1600, 1648, 1640),
+    "autopsy_yes_a":    (1500, 1600, 1560, 1640),   # نتيجة متوفرة
+    "autopsy_yes_b":    (1300, 1600, 1360, 1640),   # نتيجة غير ميسورة
+
+    "place_home":       (1580, 1680, 1648, 1720),   # □ 1 المنزل
+    "place_care":       (1460, 1680, 1520, 1720),   # □ 2
+    "place_road":       (1330, 1680, 1390, 1720),   # □ 3
+    "place_hospital":   (1200, 1680, 1260, 1720),   # □ 4
+    "place_private":    (1060, 1680, 1120, 1720),   # □ 5
+    "place_other":      (900,  1680, 960,  1720),   # □ 6
+    "place_other_text": (200,  1720, 900,  1760),
+}
+
+ZONE_PADDING = 30  # px — expand each zone by this much if confidence < 0.60
+```
+
+### 6.2 Preprocessor (apps/ocr/services/preprocessor.py)
+```python
+# Apply in this EXACT order before any OCR:
+# 1. If PDF: convert page 1 to image using pdf2image (poppler)
+# 2. Resize to 300 DPI equivalent if smaller (interpolation=INTER_CUBIC)
+# 3. Convert BGR → grayscale
+# 4. Detect and MASK doctor stamp:
+#    - Find large circular/oval contours with area > 5000px
+#    - Fill with white (255) to prevent stamp text confusing OCR
+#    - Set scan.stamp_detected = True
+# 5. Denoise: cv2.fastNlMeansDenoising(h=10, templateWindowSize=7, searchWindowSize=21)
+# 6. Binarize: cv2.adaptiveThreshold(ADAPTIVE_THRESH_GAUSSIAN_C, THRESH_BINARY, 11, 2)
+# 7. Deskew: detect angle with cv2.minAreaRect, rotate if angle > 1.5 degrees
+# 8. Return preprocessed full image
+
+def crop_zone(preprocessed_img, zone_coords, padding=0):
+    # Crop (x1, y1, x2, y2) from image with optional padding
+    # Clamp to image boundaries
+    # Return cropped image
+    pass
+
+def expand_zone_crop(preprocessed_img, zone_coords):
+    # Called when first crop returns low confidence
+    # Expand zone by ZONE_PADDING px on all sides
+    return crop_zone(preprocessed_img, zone_coords, padding=ZONE_PADDING)
+```
+
+### 6.3 OCR Engine (apps/ocr/services/engine.py)
+```python
+# THREE separate OCR passes — different language configs per section
+
+SECTION_CONFIGS = {
+    'part1': {
+        'lang': 'ara+fra',
+        'psm': 6,          # Assume uniform block of text
+        'description': 'Demographics — Arabic names + French dates/numbers'
+    },
+    'part2': {
+        'lang': 'fra',     # CRITICAL: causes written in French in real certificates
+        'psm': 7,          # Single text line per zone
+        'description': 'Causes of death — French diagnoses'
+    },
+    'part3': {
+        'lang': 'ara',
+        'psm': 10,         # Single character per checkbox zone (0 or 1)
+        'description': 'Additional info — Arabic checkboxes'
+    }
+}
+
+def ocr_zone(img, field_name, section):
+    """
+    1. Get zone coordinates from zone_map
+    2. Crop zone from preprocessed image
+    3. Run Tesseract with section config
+    4. Compute field confidence = mean(word_confidences) from image_to_data()
+    5. If confidence < 0.60:
+       a. Try expanded zone crop (+30px padding)
+       b. If still < 0.50: run EasyOCR as fallback
+    6. Return {"text": str, "confidence": float, "engine": str}
+    7. NEVER raise exception — always return {"text": "", "confidence": 0.0}
+    8. Timeout: 45 seconds total for all zones
+    """
+    pass
+
+def detect_checkbox(zone_img):
+    """
+    For Part 3 checkbox zones:
+    Count dark pixels in zone. If > 30% of zone is dark → checked (True).
+    Return {"checked": bool, "confidence": float}
+    """
+    pass
+```
+
+### 6.4 Field Extractors
+
+```python
+# apps/ocr/services/extractor_p1.py
+# Input: dict of {field_name: {"text": str, "confidence": float}}
+# Output: dict of {field_name: {"value": any, "confidence": float}}
+
+# Key extraction rules for Part 1:
+# - last_name/first_name: strip extra spaces, normalize Arabic (remove diacritics)
+# - death_datetime: parse DD/MM/YYYY + HH:MM — Western digits only (confirmed from real cert)
+#   Formats seen: "26/3/2022" "26 / 3 / 2022" "2022-03-26"
+# - national_id: extract sequence of 8 digits
+# - doctor_council_id: extract number (24950 in real cert)
+# - nationality: most common values "تونسية" "تونسي" — normalize both to "تونسية"
+
+# apps/ocr/services/extractor_p2.py
+# Input: dict of {field_name: {"text": str, "confidence": float}}
+# Output: dict of {field_name: {"value": any, "confidence": float}}
+
+# Key extraction rules for Part 2:
+# - cause_*_text: strip line numbers (أ ب ج د), normalize spaces, keep French as-is
+# - cause_*_hours/days/months/years: extract first integer found (Western digits only)
+# - overflow_text: if text found BETWEEN defined zones → store here for manual review
+# - ICD suggestion: after extraction, if text matches known disease → suggest ICD code
+#   (do NOT auto-assign, only suggest)
+
+# apps/ocr/services/extractor_p3.py
+# Input: dict of {field_name: {"checked": bool, "confidence": float}}
+# Output: dict of {field_name: {"value": str, "confidence": float}}
+
+# Key extraction rules for Part 3:
+# - All fields are checkboxes → use detect_checkbox() results
+# - Map checkbox groups to model choices:
+#   autopsy: [no, yes_a, yes_b] → check which one is marked
+#   death_place: [home, care, road, hospital, private, other] → checked index
+# - pregnancy_related: three checkboxes (no/yes/unknown)
+```
+
+### 6.5 OCR API Response Format
+```json
+{
+  "certificate_id": "uuid",
+  "barcode_ref": "B2020 000008264",
+  "form_serial": "2088000029",
+  "stamp_detected": true,
+  "processing_time_ms": 2340,
+  "part1": {
+    "confidence_global": 0.74,
+    "engine": "tesseract",
+    "fields": {
+      "last_name":      { "value": "الغليقة", "confidence": 0.87 },
+      "death_datetime": { "value": "2022-03-26T15:00:00", "confidence": 0.71 },
+      "doctor_council_id": { "value": "24950", "confidence": 0.92 }
+    }
+  },
+  "part2": {
+    "confidence_global": 0.68,
+    "engine": "tesseract",
+    "fields": {
+      "cause_a_text":  { "value": "Infection du myocarde", "confidence": 0.81 },
+      "cause_b_text":  { "value": "Diabetes", "confidence": 0.79 },
+      "cause_c_text":  { "value": "Hypertension", "confidence": 0.76 },
+      "cause_a_hours": { "value": null, "confidence": 0.0 },
+      "cause_a_days":  { "value": null, "confidence": 0.0 },
+      "overflow_text": { "value": "Ilio (written outside line)", "confidence": 0.44 }
+    }
+  },
+  "part3": {
+    "confidence_global": 0.85,
+    "engine": "tesseract",
+    "fields": {
+      "autopsy_status":   { "value": "N", "confidence": 0.91 },
+      "death_place_type": { "value": "1", "confidence": 0.88 }
+    }
+  }
+}
+```
+
+---
+
+## 7. API ENDPOINTS
+
+```
+# Auth
+POST   /api/v1/auth/login/                        Public
+POST   /api/v1/auth/refresh/                       Public
+GET    /api/v1/auth/profile/                       All authenticated
+
+# OCR
+POST   /api/v1/ocr/scan/                          Agent, Admin
+# Body: multipart — image file
+# Returns: full OCR response (Section 6.5)
+
+# Certificates
+GET    /api/v1/certificates/                       All authenticated
+# Filters: status, created_by, date_from, date_to
+POST   /api/v1/certificates/                       Agent, Admin
+GET    /api/v1/certificates/{id}/                  All authenticated
+PATCH  /api/v1/certificates/{id}/part1/            Agent, Admin
+PATCH  /api/v1/certificates/{id}/part2/            Agent, Admin
+PATCH  /api/v1/certificates/{id}/part3/            Agent, Admin
+POST   /api/v1/certificates/{id}/validate/         Agent (status → validated)
+POST   /api/v1/certificates/{id}/approve/          Doctor, Admin (status → approved)
+POST   /api/v1/certificates/{id}/reject/           Doctor, Admin (requires reason)
+GET    /api/v1/certificates/{id}/export/           All authenticated → JSON
+GET    /api/v1/certificates/{id}/export/pdf/       All authenticated → PDF (WeasyPrint)
+
+# Family portal — authenticated by token, not JWT
+GET    /api/v1/family/{family_access_token}/view/    Public (token is the auth)
+POST   /api/v1/family/{family_access_token}/upload/  Public (token is the auth)
+# Family upload triggers: new OCR comparison + AuditLog(action=FAMILY_UPLOAD)
+
+# ICD autocomplete
+GET    /api/v1/icd/search/?q=infection&lang=fr   All authenticated
+# Returns max 10 suggestions: [{code, description_fr, description_ar, standard}]
+# lang param: 'fr' searches description_fr, 'ar' searches description_ar
+
+# Audit
+GET    /api/v1/audit/{certificate_id}/            Admin only
+
+# Admin
+GET    /api/v1/admin/stats/                        Admin only
+GET    /api/v1/admin/users/                        Admin only
+POST   /api/v1/admin/users/                        Admin only
+PATCH  /api/v1/admin/users/{id}/                   Admin only
+```
+
+---
+
+## 8. SETTINGS
+
+### config/settings/base.py
+```python
+AUTH_USER_MODEL = 'accounts.CustomUser'
+
+INSTALLED_APPS = [
+    'django.contrib.admin',
+    'django.contrib.auth',
+    'django.contrib.contenttypes',
+    'django.contrib.sessions',
+    'django.contrib.messages',
+    'django.contrib.staticfiles',
+    # Third party
+    'rest_framework',
+    'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
+    'corsheaders',
+    'django_filters',
+    # Local apps
+    'apps.accounts',
+    'apps.certificates',
+    'apps.ocr',
+    'apps.audit',
+    'apps.icd',
+]
+
+MIDDLEWARE = [
+    'corsheaders.middleware.CorsMiddleware',
+    'django.middleware.security.SecurityMiddleware',
+    'django.contrib.sessions.middleware.SessionMiddleware',
+    'django.middleware.common.CommonMiddleware',
+    'django.middleware.csrf.CsrfViewMiddleware',
+    'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'django.contrib.messages.middleware.MessageMiddleware',
+    'apps.audit.middleware.AuditMiddleware',  # captures IP + user for audit
+]
+
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+    ],
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ],
+    'DEFAULT_FILTER_BACKENDS': [
+        'django_filters.rest_framework.DjangoFilterBackend',
+        'rest_framework.filters.SearchFilter',
+        'rest_framework.filters.OrderingFilter',
+    ],
+    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'PAGE_SIZE': 20,
+}
+```
+
+### config/settings/local.py
+```python
+from .base import *
+from datetime import timedelta
+
+DEBUG = True
+SECRET_KEY = 'dev-secret-key-do-not-use-in-production'
+ALLOWED_HOSTS = ['localhost', '127.0.0.1']
+
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': BASE_DIR / 'db.sqlite3',
+    }
+}
+
+MEDIA_URL  = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
+
+CORS_ALLOWED_ORIGINS = ['http://localhost:3000', 'http://localhost:5173']
+CORS_ALLOW_CREDENTIALS = True
+
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME':  timedelta(hours=8),   # Long for dev
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=30),
+    'ROTATE_REFRESH_TOKENS':  False,
+    'BLACKLIST_AFTER_ROTATION': False,
+}
+
+TESSERACT_CMD = '/usr/bin/tesseract'
+OCR_TIMEOUT_SECONDS = 60
+ZONE_PADDING_PX = 30
+```
+
+### config/settings/production.py
+```python
+from .base import *
+import os
+from datetime import timedelta
+
+DEBUG = False
+SECRET_KEY = os.environ['SECRET_KEY']
+ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', '').split(',')
+
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': os.environ['DB_NAME'],
+        'USER': os.environ['DB_USER'],
+        'PASSWORD': os.environ['DB_PASSWORD'],
+        'HOST': os.environ.get('DB_HOST', 'db'),
+        'PORT': os.environ.get('DB_PORT', '5432'),
+        'CONN_MAX_AGE': 60,
+    }
+}
+
+STATIC_ROOT = '/app/staticfiles'
+MEDIA_ROOT  = '/app/media'
+MEDIA_URL   = '/media/'
+
+SECURE_HSTS_SECONDS = 31536000
+SECURE_SSL_REDIRECT = True
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_SECURE = True
+SECURE_BROWSER_XSS_FILTER = True
+SECURE_CONTENT_TYPE_NOSNIFF = True
+
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME':  timedelta(minutes=30),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
+    'ROTATE_REFRESH_TOKENS':  True,
+    'BLACKLIST_AFTER_ROTATION': True,
+}
+
+CORS_ALLOWED_ORIGINS = os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',')
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {
+        'file': {
+            'level': 'WARNING',
+            'class': 'logging.FileHandler',
+            'filename': '/app/logs/django.log',
+        },
+    },
+    'root': {
+        'handlers': ['file'],
+        'level': 'WARNING',
+    },
+}
+
+TESSERACT_CMD = '/usr/bin/tesseract'
+OCR_TIMEOUT_SECONDS = 45
+```
+
+---
+
+## 9. REQUIREMENTS
+
+### requirements/base.txt
+```
+Django==5.0.6
+djangorestframework==3.15.2
+djangorestframework-simplejwt==5.3.1
+django-cors-headers==4.4.0
+django-filter==24.2
+Pillow==10.4.0
+pytesseract==0.3.13
+easyocr==1.7.1
+opencv-python-headless==4.10.0.84
+pdf2image==1.17.0
+pyzbar==0.1.9
+psycopg2-binary==2.9.9
+python-decouple==3.8
+WeasyPrint==62.3
+albumentations==1.3.1
+faker==25.0.0
+arabic-reshaper==3.0.0
+python-bidi==0.4.2
+```
+
+### requirements/local.txt
+```
+-r base.txt
+django-debug-toolbar==4.4.6
+pytest-django==4.8.0
+pytest-cov==5.0.0
+factory-boy==3.3.0
+```
+
+### requirements/production.txt
+```
+-r base.txt
+gunicorn==22.0.0
+sentry-sdk[django]==2.8.0
+```
+
+---
+
+## 10. ENVIRONMENT VARIABLES (.env)
+
+```env
+# Django
+DJANGO_SETTINGS_MODULE=config.settings.local   # Change to .production for prod
+SECRET_KEY=dev-secret-key-change-in-prod
+
+# Database (only needed for production settings)
+DB_NAME=ocr_deces
+DB_USER=postgres
+DB_PASSWORD=your_password
+DB_HOST=db
+DB_PORT=5432
+
+# OCR
+TESSERACT_CMD=/usr/bin/tesseract
+OCR_TIMEOUT_SECONDS=45
+ZONE_PADDING_PX=30
+
+# Media
+MEDIA_ROOT=./media
+
+# Frontend
+CORS_ALLOWED_ORIGINS=http://localhost:3000
+
+# Production only
+ALLOWED_HOSTS=yourdomain.com,www.yourdomain.com
+SENTRY_DSN=https://...
+```
+
+---
+
+## 11. FRONTEND SPECIFICATION
+
+### UI Language & Direction
+```
+- Interface language: Arabic (RTL) everywhere
+- All labels, buttons, menus, errors: Arabic
+- Input fields: Arabic default, French allowed (dir auto-switches based on content)
+- Font: Cairo (Google Fonts) — best Arabic readability at all sizes
+- Arabic font-size: minimum 15px (Arabic needs 1px larger than Latin equivalent)
+```
+
+### Color Theme
+```css
+/* Primary palette — medical/institutional */
+--color-primary:      #1B6CA8;   /* Blue — main actions */
+--color-primary-dark: #144F7D;   /* Hover state */
+--color-secondary:    #2E9E87;   /* Teal — secondary actions */
+--color-surface:      #FFFFFF;   /* White — cards, forms */
+--color-background:   #F5F7FA;   /* Light gray — page background */
+--color-border:       #DDE1E7;   /* Subtle borders */
+
+/* Status colors — used in StatusBadge and throughout */
+--color-scanned:   #6B7280;   /* Gray */
+--color-ocr-done:  #3B82F6;   /* Blue */
+--color-in-review: #F59E0B;   /* Amber */
+--color-validated: #8B5CF6;   /* Purple */
+--color-approved:  #10B981;   /* Green */
+--color-rejected:  #EF4444;   /* Red */
+--color-submitted: #059669;   /* Dark green */
+
+/* OCR confidence colors */
+--confidence-high:   #10B981;   /* Green  — confidence > 0.80 */
+--confidence-medium: #F59E0B;   /* Orange — confidence 0.50–0.80 */
+--confidence-low:    #EF4444;   /* Red    — confidence < 0.50 → auto-focus */
+```
+
+### Layout Rules
+```
+- ReviewPage: scanned image RIGHT 45% + form LEFT 55% (RTL layout — image on right)
+- All forms: RTL (direction: rtl, text-align: right)
+- Navigation: right sidebar (RTL convention) or top bar
+- Buttons: primary action on the RIGHT (RTL convention)
+- ConfidenceField: badge on the LEFT of the input (RTL)
+- Red fields (doctor only): hidden entirely from agent role, not just disabled
+```
+
+### ConfidenceField Component Rules
+```jsx
+// Every OCR-pre-filled field must use ConfidenceField
+// confidence > 0.80 → green border + green badge
+// confidence 0.50–0.80 → orange border + orange badge
+// confidence < 0.50 → red border + red badge + useEffect auto-focus
+// All 3 states must show: original OCR value as placeholder or tooltip
+// When agent edits → show diff: strikethrough original value, new value in blue
+```
+
+### ICDAutocomplete Component Rules
+```jsx
+// Used in Part2CauseOfDeath.jsx for each cause text field
+// Debounce: 300ms before API call
+// Min 3 chars before search
+// Show max 10 suggestions with: code (bold) + description_fr + description_ar
+// On select: fills text field with description_fr, fills hidden icd field with code
+// Language: searches French descriptions (causes written in French)
+// Clear button: removes selected code, returns to free text
+```
+
+### Auto-save Rules
+```
+- Trigger: any field change
+- Debounce: 1500ms
+- Action: PATCH /api/v1/certificates/{id}/part{n}/  (always PATCH — sub-models always exist via signal)
+- Show: small "جاري الحفظ..." indicator during save, "تم الحفظ ✓" on success
+- On error: show "فشل الحفظ — يرجى المحاولة مجدداً" — do NOT block user
+```
+
+### Family Portal Rules
+```
+- Route: /certificate/:token/view — no login required, token is the auth
+- Shows: read-only view of approved certificate (status must be 'approved')
+- If not approved: show "الشهادة لم تتم المصادقة عليها بعد"
+- Family upload: same route /certificate/:token/upload
+- Upload triggers: AuditLog(action=FAMILY_UPLOAD) + new OCR comparison
+- Family CANNOT see: OCR confidence scores, audit trail, agent names
+```
+
+---
+
+## 12. AUDIT SYSTEM RULES
+
+```python
+# Every one of these events MUST create an AuditLog record:
+
+# 1. Certificate created (action=SCANNED)
+# 2. OCR run (action=OCR_RUN, details={confidence_p1, confidence_p2, confidence_p3})
+# 3. Any field edited (action=FIELD_EDIT, details={"field": "last_name", "before": "X", "after": "Y"})
+#    - Use DRF serializer update() override to capture before/after
+# 4. Step saved (action=STEP_SAVE, details={"step": "part1"})
+# 5. Certificate validated (action=VALIDATED)
+# 6. Certificate approved (action=APPROVED)
+# 7. Certificate rejected (action=REJECTED, details={"reason": "..."})
+# 8. Certificate viewed (action=VIEWED) — only log once per user per day to avoid spam
+# 9. Family viewed (action=FAMILY_VIEW, details={"token": "...last 8 chars only"})
+# 10. Family uploaded (action=FAMILY_UPLOAD)
+# 11. Certificate exported (action=EXPORTED, details={"format": "json"|"pdf"})
+
+# AuditLog records are NEVER deleted or modified
+# Django admin shows audit logs as read-only inline on certificate
+# Admin API endpoint returns full audit trail for a certificate
+```
+
+---
+
+## 13. SYNTHETIC DATA STRATEGY (Phase 0)
+
+```python
+# BEFORE writing any OCR code, generate test data.
+# You have 4 real certificates — not enough to test variation.
+
+# Layer 1: Augment real certificates (30 minutes → 80 images)
+# install: pip install albumentations
+import albumentations as A
+transform = A.Compose([
+    A.Rotate(limit=5, p=0.8),
+    A.RandomBrightnessContrast(brightness_limit=0.2, contrast_limit=0.2, p=0.7),
+    A.GaussNoise(var_limit=(10, 50), p=0.5),
+    A.ImageCompression(quality_lower=60, quality_upper=95, p=0.4),
+    A.Blur(blur_limit=2, p=0.3),
+    A.RandomShadow(p=0.2),  # simulate paper folds
+])
+# 4 real scans × 20 augmentations = 80 images
+
+# Layer 2: Synthetic filled certificates (1 day → 50 images)
+# install: pip install arabic-reshaper python-bidi Pillow faker
+from faker import Faker
+fake_ar = Faker('ar_AA')
+fake_fr = Faker('fr_FR')
+
+# Use blank form image as template
+# Write fake Arabic names in Part 1 zones
+# Write fake French cause text in Part 2 zones (Infection, Diabète, etc.)
+# Vary: font size (14–18px), ink color (black, dark blue), slight rotation per field
+
+# Ground truth: create JSON for 20 images with correct field values
+# Used to measure OCR accuracy: (correct_fields / total_fields) per certificate
+
+# IMPORTANT: vary handwriting by asking 3–5 people to handwrite the same fields
+# Augmentation alone cannot simulate different handwriting styles
+```
+
+---
+
+## 14. DEV → PRODUCTION TRANSITION (max 2 hours)
+
+```bash
+# Step 1: Change one env variable (30 seconds)
+# In .env:
+DJANGO_SETTINGS_MODULE=config.settings.production
+
+# Step 2: Add production env variables to .env (10 minutes)
+SECRET_KEY=generate_50_char_key
+DB_NAME=ocr_deces
+DB_USER=postgres
+DB_PASSWORD=strong_password
+ALLOWED_HOSTS=your-server-ip,yourdomain.com
+CORS_ALLOWED_ORIGINS=https://yourdomain.com
+
+# Step 3: Run production Docker (2 commands)
+docker-compose -f docker-compose.prod.yml build
+docker-compose -f docker-compose.prod.yml up -d
+
+# Step 4: Migrate + collectstatic (inside container)
+docker-compose exec backend python manage.py migrate
+docker-compose exec backend python manage.py collectstatic --no-input
+docker-compose exec backend python manage.py createsuperuser
+docker-compose exec backend python manage.py load_icd_codes
+
+# That is the complete transition. No code changes needed.
+# The settings/ split is what makes this possible.
+```
+
+---
+
+## 15. DOCKER
+
+### docker-compose.yml (dev)
+```yaml
+version: '3.9'
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ocr_deces
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports: ["5432:5432"]
+
+  backend:
+    build: ./backend
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - ./backend:/app
+      - media_files:/app/media
+    ports: ["8000:8000"]
+    env_file: .env
+    depends_on: [db]
+
+  frontend:
+    build: ./frontend
+    command: npm run dev -- --host
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    ports: ["3000:3000"]
+    depends_on: [backend]
+
+volumes:
+  postgres_data:
+  media_files:
+```
+
+### docker-compose.prod.yml
+```yaml
+version: '3.9'
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: always
+
+  backend:
+    build: ./backend
+    command: gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3
+    volumes:
+      - media_files:/app/media
+      - static_files:/app/staticfiles
+    env_file: .env
+    depends_on: [db]
+    restart: always
+
+  frontend:
+    build:
+      context: ./frontend
+      target: production    # multi-stage Dockerfile
+    volumes:
+      - frontend_build:/app/dist
+
+  nginx:
+    image: nginx:alpine
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
+      - static_files:/app/staticfiles
+      - media_files:/app/media
+      - frontend_build:/app/dist
+    depends_on: [backend, frontend]
+    restart: always
+
+volumes:
+  postgres_data:
+  media_files:
+  static_files:
+  frontend_build:
+```
+
+---
+
+## 16. COPILOT — WHAT NOT TO DO
+
+- NEVER `from django.contrib.auth.models import User` → always `get_user_model()`
+- NEVER call OCR without preprocessing first
+- NEVER run OCR on the full image for field extraction → always use zone_map.py zones
+- NEVER store images as base64 in the database → always ImageField
+- NEVER add `permission_classes = []` on any view
+- NEVER use `print()` → always `import logging; logger = logging.getLogger(__name__)`
+- NEVER hardcode API URLs in React components → always `src/api/*.js`
+- NEVER skip `select_related('part1', 'part2', 'part3')` on certificate querysets
+- NEVER allow agent role to see or edit Part 3 red validation fields
+- NEVER delete or modify AuditLog records
+- NEVER commit .env, db.sqlite3, or files in media/
+- NEVER use `Base.metadata.create_all()` → always `makemigrations + migrate`
+- NEVER trust OCR output without confidence score — always return confidence per field
+- NEVER use Part 2 OCR with `ara` language — causes in real certificates are French
+- NEVER auto-assign ICD codes — only suggest, agent assigns manually
+
+---
+
+## 17. BUILD ORDER BY PRIORITY (%)
+
+### Phase 0 — Data (0% → 5%)
+- [0.1] Map all field zones on real certificate image → zone_map.py
+- [0.2] Augmentation script → 80 images from 4 real certs
+- [0.3] Synthetic generation script → 50 filled certificates
+- [0.4] Ground truth JSONs for 20 images → accuracy benchmark
+
+### Phase 1 — Foundation (5% → 20%)
+- [1.1] Clone boilerplate → local.py + production.py both set up
+- [1.2] accounts app → CustomUser + 4 roles → migrate → login endpoint working
+- [1.3] certificates app → 4 models + signal (auto-create 3 sub-models) → migrate
+- [1.4] ocr app → ScanDocument model → migrate
+- [1.5] audit app → AuditLog model → migrate
+- [1.6] icd app → ICDCode model + load_icd_codes management command → migrate + load
+
+### Phase 2 — OCR Core (20% → 45%)
+- [2.1] preprocessor.py → OpenCV pipeline + stamp detection + zone crop
+- [2.2] barcode.py → pyzbar extraction test on real cert
+- [2.3] engine.py → Part 1 OCR (ara+fra) → test on 5 synthetic images
+- [2.4] engine.py → Part 2 OCR (fra only) → verify French cause text extraction
+- [2.5] engine.py → Part 3 OCR → checkbox detection
+- [2.6] extractor_p1.py → all Part 1 fields structured
+- [2.7] extractor_p2.py → French cause text + duration numbers + overflow detection
+- [2.8] extractor_p3.py → checkbox → model choice mapping
+- [2.9] POST /api/v1/ocr/scan/ → full pipeline → returns OCR response format
+
+### Phase 3 — API Layer (45% → 60%)
+- [3.1] Serializers: all 3 parts + certificate list/detail
+- [3.2] PATCH /part1/ + /part2/ + /part3/ (always uses get_or_create)
+- [3.3] POST /validate/ + /approve/ + /reject/ with role enforcement
+- [3.4] Audit logging on every endpoint action
+- [3.5] GET /certificates/ with filters + pagination
+- [3.6] GET /export/ (JSON) + /export/pdf/ (WeasyPrint)
+- [3.7] GET /icd/search/ autocomplete endpoint
+- [3.8] Family portal endpoints (/family/{token}/view + /upload)
+- [3.9] Audit endpoint (admin only)
+
+### Phase 4 — Frontend (60% → 82%)
+- [4.1] Setup: Axios client + Zustand auth store + React Router + RoleGuard
+- [4.2] LoginPage (Arabic UI, RTL)
+- [4.3] ScanPage → file upload → OCR call → navigate to ReviewPage
+- [4.4] ReviewPage: OCRImageViewer + StepIndicator + layout (image right, form left)
+- [4.5] Part1Demographic: all fields + ConfidenceField + RTLInput + auto-save
+- [4.6] Part2CauseOfDeath: 4 rows + ICDAutocomplete + duration inputs + overflow display
+- [4.7] Part3MedicalInfo: checkboxes + red fields (hidden for agent) + validate button
+- [4.8] HistoryPage: table + filters + StatusBadge + row navigation
+- [4.9] FamilyView: read-only approved certificate
+- [4.10] FamilyUpload: upload form + audit trail trigger
+
+### Phase 5 — Polish (82% → 100%)
+- [5.1] AdminDashboard: stats cards + approval queue + user management
+- [5.2] AuditPanel component: timeline of all actions on a certificate
+- [5.3] BarcodeDisplay: show extracted barcode reference in header
+- [5.4] OCR accuracy evaluation: run on 20 ground truth images, compute score
+- [5.5] PDF export template: WeasyPrint mirrors official form layout
+- [5.6] Production Docker: docker-compose.prod.yml + nginx.conf
+- [5.7] End-to-end demo: 5 certificates scan→review→validate→approve→export
+- [5.8] README: setup guide + demo instructions + screenshot

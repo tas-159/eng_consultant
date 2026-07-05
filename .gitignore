@@ -1,0 +1,54 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+*.egg
+
+# --- Node ---
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# --- IDE / Editor ---
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+.sixth/
+
+# --- Environment ---
+.env
+.env.local
+.env.*.local
+
+# --- Project-specific ---
+# Generated/processed data
+synthetic_data/*.docx
+MonkeyOCR/
+
+# Large binary artifacts
+*.png
+*.jpg
+*.jpeg
+EXMPLAIRE/
+test/md.jpeg
+test/diagram-*.png
+test/mermaid-diagram.png
+
+# PDFs (generated from OCR pipeline)
+*.pdf
